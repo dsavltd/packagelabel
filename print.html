@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Print Redundant Item Label</title>
+  <title>Print Package Label</title>
   <script src="./dymo.connect.framework.js"></script>
   <style>
     body { font: 16px/1.5 system-ui, sans-serif; max-width: 42rem; margin: 4rem auto; padding: 0 1rem; color: #172033; }
     .card { border: 1px solid #d9dfeb; border-radius: 12px; padding: 1.5rem; box-shadow: 0 8px 30px #17203312; }
     h1 { font-size: 1.25rem; margin-top: 0; }
-    #reference { font-family: ui-monospace, monospace; font-weight: 700; }
+    #package-number { font-family: ui-monospace, monospace; font-weight: 700; }
     #status { min-height: 1.5rem; }
     button { border: 0; border-radius: 8px; padding: .7rem 1rem; background: #1769e0; color: white; font: inherit; cursor: pointer; }
     button:disabled { opacity: .5; cursor: wait; }
@@ -19,20 +19,21 @@
 </head>
 <body>
   <main class="card">
-    <h1>Redundant item label</h1>
-    <p>Item reference: <span id="reference"></span></p>
+    <h1>Package label</h1>
+    <p>Package number: <span id="package-number"></span></p>
     <p id="status" role="status">Starting DYMO Connect...</p>
     <button id="print" type="button" disabled>Print again</button>
   </main>
-
   <script>
-    const reference = new URLSearchParams(location.search).get("ref")?.trim() || "";
-    const referenceEl = document.querySelector("#reference");
+    const parameters = new URLSearchParams(location.search);
+    const packageNumber = parameters.get("number")?.trim() || "";
+    const packageUrl = parameters.get("url")?.trim() || "";
+    const packageNumberEl = document.querySelector("#package-number");
     const statusEl = document.querySelector("#status");
     const printButton = document.querySelector("#print");
     let printing = false;
 
-    referenceEl.textContent = reference || "Missing";
+    packageNumberEl.textContent = packageNumber || "Missing";
 
     function setStatus(message, kind = "") {
       statusEl.textContent = message;
@@ -41,14 +42,18 @@
 
     async function printLabel() {
       if (printing) return;
-      if (!reference) {
-        setStatus("No item reference was supplied in the URL.", "error");
+      if (!packageNumber) {
+        setStatus("No package number was supplied in the URL.", "error");
+        return;
+      }
+      if (!packageUrl) {
+        setStatus("No package URL was supplied for the QR code.", "error");
         return;
       }
 
       printing = true;
       printButton.disabled = true;
-      setStatus("Preparing label...");
+      setStatus("Preparing package label...");
 
       try {
         const printers = await dymo.label.framework.getPrintersAsync();
@@ -56,22 +61,26 @@
         const printer = printerList.find(p =>
           p.isConnected && /labelwriter\s*450\s*turbo/i.test(`${p.name} ${p.modelName || ""}`)
         );
-
         if (!printer) {
           throw new Error("DYMO LabelWriter 450 Turbo was not found. Check USB, power, and DYMO Connect.");
         }
 
-        const response = await fetch("./RedundantLabel.dymo", { cache: "no-store" });
-        if (!response.ok) throw new Error("RedundantLabel.dymo is missing from the hosted folder.");
+        const response = await fetch("./PackageLabel.dymo", { cache: "no-store" });
+        if (!response.ok) throw new Error("PackageLabel.dymo is missing from the hosted folder.");
 
-        const labelXml = await response.text();
-        const label = dymo.label.framework.openLabelXml(labelXml);
+        const label = dymo.label.framework.openLabelXml(await response.text());
         const objectNames = label.getObjectNames();
-        if (!objectNames.length) throw new Error("The DYMO label contains no printable object.");
+        if (!objectNames.includes("PACKAGE_NUMBER")) {
+          throw new Error("PACKAGE_NUMBER was not found in PackageLabel.dymo.");
+        }
+        if (!objectNames.includes("PACKAGE_QR")) {
+          throw new Error("PACKAGE_QR was not found in PackageLabel.dymo.");
+        }
 
-        label.setObjectText(objectNames[0], reference);
+        label.setObjectText("PACKAGE_NUMBER", packageNumber);
+        label.setObjectText("PACKAGE_QR", packageUrl);
         await label.printAsync(printer.name);
-        setStatus(`Printed ${reference} on ${printer.name}.`, "success");
+        setStatus(`Printed ${packageNumber} on ${printer.name}.`, "success");
       } catch (error) {
         setStatus(error?.message || String(error), "error");
       } finally {
@@ -81,7 +90,6 @@
     }
 
     printButton.addEventListener("click", printLabel);
-
     dymo.label.framework.init(environment => {
       if (!environment.isFrameworkInstalled || !environment.isWebServicePresent) {
         setStatus("DYMO Connect Web Service is not available on this computer.", "error");
